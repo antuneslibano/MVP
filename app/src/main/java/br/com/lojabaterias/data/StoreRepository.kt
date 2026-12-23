@@ -95,9 +95,9 @@ class StoreRepository(
 
     private fun now() = System.currentTimeMillis()
 
-    /** Lotes (custo por lote) das baterias de [product] em estoque, sem as extras (custo zero, saem primeiro). */
+    /** Lotes (custo por lote) das baterias de [product] em estoque (sem extras antigas que ainda estejam nele). */
     private suspend fun layersOf(product: Product): List<CostLayer> =
-        costLayersFrom(product, movements.forProduct(product.id), availableExtras(product.id).size)
+        costLayersFrom(product, movements.forProduct(product.id), extrasStillInStock(product.id))
 
     /** Lotes do estoque de uma bateria, do mais antigo (sai primeiro) para o mais novo. */
     suspend fun costLayers(productId: Long): List<CostLayer> {
@@ -112,7 +112,7 @@ class StoreRepository(
         warranties.observeAll(),
     ) { list, moves, claims ->
         val byProduct = moves.groupBy { it.productId }
-        val extras = claims.filter { it.isExtra && it.saleId == null }.groupingBy { it.returnedProductId }.eachCount()
+        val extras = claims.filter { it.isExtraInStock }.groupingBy { it.returnedProductId }.eachCount()
         list.associate { p -> p.id to costLayersFrom(p, byProduct[p.id].orEmpty(), extras[p.id] ?: 0).sumOf { it.total } }
     }
 
@@ -281,6 +281,21 @@ class StoreRepository(
     fun observeSale(id: Long): Flow<SaleWithItems?> = sales.observeWithItems(id)
     suspend fun getSale(id: Long): SaleWithItems? = sales.getWithItems(id)
     fun observeSummary(range: DateRange): Flow<PeriodSummary> = sales.observeSummary(range.start, range.end)
+
+    /**
+     * Lucro das extras que saíram em vendas antigas (de quando elas entravam no estoque), por venda:
+     * saleId → (data da venda, lucro). Esse valor fica fora do lucro da loja.
+     */
+    fun observeExtrasInSales(): Flow<Map<Long, Pair<Long, Long>>> = combine(
+        warranties.observeAll(),
+        sales.observeActiveInRange(Long.MIN_VALUE, Long.MAX_VALUE),
+    ) { claims, active ->
+        val extras = claims.filter { it.isExtra && it.saleId != null }
+        if (extras.isEmpty()) return@combine emptyMap()
+        val linked = active.filter { s -> extras.any { it.saleId == s.sale.id } }
+        val dates = linked.associate { it.sale.id to it.sale.dateTime }
+        FinanceReport.extrasProfitBySale(extras, linked).mapValues { (id, profit) -> (dates[id] ?: 0L) to profit }
+    }
     fun observeActiveSales(range: DateRange): Flow<List<SaleWithItems>> =
         sales.observeActiveInRange(range.start, range.end)
 
@@ -304,11 +319,11 @@ class StoreRepository(
         SaleCalculator.validate(unitPrice, quantity, if (split) 0 else discount, product.stock)?.let { throw BusinessException(it) }
         if (split) SplitPayment.validate(payments)?.let { throw BusinessException(it) }
         validateScrap(quantity, scrap)
-        rebuildOrphanExtras()
-        val extras = availableExtras(product.id).take(quantity)
+        // Extras não entram no estoque nem nas vendas: o lucro delas fica separado (estimado).
+        detachExtras()
         // Custo pelos lotes: as baterias mais antigas saem primeiro
-        val unitCost = CostLayers.unitCostOf(layersOf(product), quantity - extras.size, product.cost)
-        val totals = totalsFor(unitPrice, quantity, discount, unitCost, scrap.charge, method, payments, extras.size)
+        val unitCost = CostLayers.unitCostOf(layersOf(product), quantity, product.cost)
+        val totals = totalsFor(unitPrice, quantity, discount, unitCost, scrap.charge, method, payments, 0)
         val saleId = sales.insertSale(
             Sale(
                 dateTime = dateTime,
@@ -336,7 +351,6 @@ class StoreRepository(
                 subtotal = totals.grossAmount,
             )
         )
-        useExtras(extras, saleId)
         setPayments(saleId, payments)
         val newStock = product.stock - quantity
         products.updateStock(product.id, newStock)
@@ -412,11 +426,10 @@ class StoreRepository(
         SaleCalculator.validate(unitPrice, quantity, if (split) 0 else discount, available)?.let { throw BusinessException(it) }
         if (split) SplitPayment.validate(payments)?.let { throw BusinessException(it) }
         validateScrap(quantity, scrap)
-        rebuildOrphanExtras()
-        releaseExtras(saleId)
-        val extras = availableExtras(item.productId).take(quantity)
-        val totals = totalsFor(unitPrice, quantity, discount, item.unitCost, scrap.charge, method, payments, extras.size)
-        useExtras(extras, saleId)
+        // Venda antiga que usou extras: elas continuam nela (até a quantidade nova); as que sobrarem saem da venda.
+        val linked = warranties.getAll().filter { it.isExtra && it.saleId == saleId }.sortedBy { it.createdAt }
+        linked.drop(quantity).forEach { warranties.update(it.copy(saleId = null, updatedAt = now(), dirty = true)) }
+        val totals = totalsFor(unitPrice, quantity, discount, item.unitCost, scrap.charge, method, payments, minOf(linked.size, quantity))
         setPayments(saleId, payments)
         val now = System.currentTimeMillis()
 
@@ -505,6 +518,7 @@ class StoreRepository(
             removeScrap(s.scrapAmperage ?: 0, s.scrapReturned, ScrapMovementType.SALE_CANCEL, saleId, now)
         }
         releaseExtras(saleId)
+        detachExtras()
         sales.updateSale(s.copy(status = SaleStatus.CANCELED, canceledAt = now, updatedAt = now, dirty = true))
     }
 
@@ -521,6 +535,7 @@ class StoreRepository(
             }
         }
         releaseExtras(saleId)
+        detachExtras()
         tomb(SyncTables.STOCK_MOVEMENTS, sync.stockMovementIdsForSale(saleId))
         tomb(SyncTables.SCRAP_MOVEMENTS, sync.scrapMovementIdsForSale(saleId))
         tomb(SyncTables.SALE_ITEMS, sync.saleItemIds(saleId))
@@ -721,18 +736,18 @@ class StoreRepository(
         }
     }
 
-    /** Baterias extras ganhadas: entram no estoque com custo zero (lucro de 100% na venda). */
+    /**
+     * Baterias extras ganhadas: só o registro. Não entram no estoque nem nas vendas, então não mexem
+     * no lucro da loja; aparecem à parte, com o lucro estimado pelo preço à vista.
+     */
     suspend fun registerExtra(productId: Long, quantity: Int, at: Long = now()): Unit = write {
         if (quantity <= 0) throw BusinessException("Informe a quantidade")
         val p = products.getById(productId) ?: throw BusinessException("Bateria não encontrada")
         repeat(quantity) {
-            val moveId = moveStock(p.id, +1, MovementType.EXTRA_IN, "Bateria extra (ganhada)", at, 0)
             warranties.insert(
                 WarrantyClaim(
-                    // Mesmo ID da entrada no estoque: a recuperação (repairExtras) gera o mesmo registro em qualquer celular.
-                    id = moveId,
                     createdAt = at, returnedProductId = p.id, returnedModel = p.model,
-                    defective = false, status = WarrantyStatus.EXTRA, inMovementId = moveId,
+                    defective = false, status = WarrantyStatus.EXTRA,
                 )
             )
         }
@@ -773,11 +788,8 @@ class StoreRepository(
                 if (w.saleId != null) {
                     throw BusinessException("Uma dessas extras já foi vendida. Para excluí-la, cancele ou exclua a venda antes.")
                 }
-                val p = w.returnedProductId?.let { products.getById(it) }
-                if (p != null && p.stock <= 0) {
-                    throw BusinessException("Não é possível excluir: o estoque de ${p.model} ficaria negativo")
-                }
-                undoStockMovement(w.inMovementId)
+                // Extra antiga que ainda estava no estoque: sai dele junto
+                if (w.inMovementId != null) undoStockMovement(w.inMovementId)
             } else if (w.isVitor) {
                 val p = w.returnedProductId?.let { products.getById(it) }
                 if (p != null && p.stock <= 0) {
@@ -790,18 +802,39 @@ class StoreRepository(
         }
     }
 
-    /** Quantas extras (custo zero) de um produto podem entrar numa venda; na edição, conta também as da própria venda. */
+    /** Extras (custo zero) de uma venda antiga; vendas novas não usam extras. */
     suspend fun freeExtraCount(productId: Long, saleId: Long? = null): Int =
-        warranties.getAll().count { it.isExtra && it.returnedProductId == productId && (it.saleId == null || it.saleId == saleId) }
+        if (saleId == null) 0 else warranties.getAll().count { it.isExtra && it.returnedProductId == productId && it.saleId == saleId }
 
     /**
      * Recria as extras cujo registro sumiu mas cuja entrada no estoque ("Extra (ganhada)") continua.
      * As que já saíram numa venda com custo zero voltam ligadas a essa venda (não contam duas vezes).
      */
     suspend fun repairExtras() {
-        if (orphanExtraMovements().isEmpty()) return
-        write { rebuildOrphanExtras() }
+        val legacy = warranties.getAll().any { it.isExtraInStock }
+        if (orphanExtraMovements().isEmpty() && !legacy) return
+        write { detachExtras() }
     }
+
+    /**
+     * Tira do estoque as extras que ainda estavam nele (registradas antes desta mudança, ou devolvidas
+     * por uma venda cancelada): extras não fazem parte do estoque. As já vendidas ficam como estão.
+     */
+    private suspend fun detachExtras() {
+        rebuildOrphanExtras()
+        for (w in warranties.getAll().filter { it.isExtraInStock }) {
+            val m = w.inMovementId?.let { movements.getById(it) }
+            val p = m?.let { products.getById(it.productId) }
+            // Nunca deixa o estoque negativo: sem bateria no estoque, a extra continua nele por enquanto
+            if (m != null && p != null && p.stock - m.quantity < 0) continue
+            if (m != null) undoStockMovement(m.id)
+            warranties.update(w.copy(inMovementId = null, updatedAt = now(), dirty = true))
+        }
+    }
+
+    /** Extras antigas que ainda contam no estoque (até [detachExtras] tirá-las). */
+    private suspend fun extrasStillInStock(productId: Long): Int =
+        warranties.getAll().count { it.isExtraInStock && it.returnedProductId == productId }
 
     private suspend fun orphanExtraMovements(): List<StockMovement> {
         val known = warranties.getAll().mapNotNull { it.inMovementId }.toSet()
@@ -847,13 +880,6 @@ class StoreRepository(
                 )
             }
         }
-    }
-
-    private suspend fun availableExtras(productId: Long): List<WarrantyClaim> =
-        warranties.getAll().filter { it.isExtra && it.returnedProductId == productId && it.saleId == null }.sortedBy { it.createdAt }
-
-    private suspend fun useExtras(extras: List<WarrantyClaim>, saleId: Long) {
-        extras.forEach { warranties.update(it.copy(saleId = saleId, updatedAt = now(), dirty = true)) }
     }
 
     /** Devolve ao estoque de extras as que foram usadas na venda (cancelada, editada ou excluída). */
@@ -1291,7 +1317,8 @@ class StoreRepository(
             return CostLayers.build(entries, product.stock - extrasInStock, product.cost)
         }
 
-        fun toReportSale(s: SaleWithItems): ReportSale = ReportSale(
+        /** [extrasProfit]: lucro das extras desta venda antiga (fica fora do lucro da loja). */
+        fun toReportSale(s: SaleWithItems, extrasProfit: Long = 0): ReportSale = ReportSale(
             paymentMethod = s.sale.payment,
             grossAmount = s.sale.grossAmount,
             discount = s.sale.discount,
@@ -1299,6 +1326,7 @@ class StoreRepository(
             totalCost = s.sale.totalCost,
             cardFee = s.sale.cardFee,
             payments = if (s.isSplit) s.paymentParts else emptyList(),
+            extrasProfit = extrasProfit,
             items = s.items.map {
                 // Venda de um item: usa o custo gravado na venda (já com as extras de custo zero).
                 ReportItem(

@@ -36,8 +36,8 @@ data class WarrantiesState(
     val list: List<WarrantyClaim> = emptyList(),
     /** Os mesmos registros agrupados por modelo e dia (ex.: 2× BE50D). */
     val groups: List<WarrantyGroup> = emptyList(),
-    /** Extras ainda no estoque (não vendidas), considerando todos os meses. */
-    val extrasInStock: Int = 0,
+    /** Extras do mês: lucro estimado (preço à vista de cada uma), fora do lucro da loja. */
+    val extrasEstimate: Long = 0,
     /** Vitor: total pago a ele pelas baterias do mês. */
     val vitorPaid: Long = 0,
     val loading: Boolean = true,
@@ -54,6 +54,12 @@ data class WarrantyGroup(val model: String, val createdAt: Long, val tab: Warran
     val key: String get() = "${tab.name}-${items.first().id}"
 }
 
+/** Lucro estimado das extras: o preço à vista de cada uma (custo zero), sem entrar no lucro da loja. */
+fun extrasEstimate(extras: List<WarrantyClaim>, products: List<Product>): Long {
+    val byId = products.associateBy { it.id }
+    return extras.filter { it.isExtra }.sumOf { w -> w.returnedProductId?.let { byId[it]?.pricePix } ?: 0L }
+}
+
 class WarrantiesViewModel(private val repo: StoreRepository) : MessageViewModel() {
     private val tab = MutableStateFlow(WarrantyTab.EXCHANGES)
     private val offset = MutableStateFlow(0)
@@ -62,7 +68,7 @@ class WarrantiesViewModel(private val repo: StoreRepository) : MessageViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val state: StateFlow<WarrantiesState> =
-        combine(repo.observeWarranties(), tab, offset, currentDateFlow()) { all, t, off, today ->
+        combine(repo.observeWarranties(), tab, offset, currentDateFlow(), repo.observeProducts()) { all, t, off, today, products ->
             val range = Periods.range(PeriodType.MONTH, today, off)
             val ofTab = all.filter { it.status == t.status }
             val inMonth = ofTab.filter { it.createdAt in range }
@@ -75,7 +81,7 @@ class WarrantiesViewModel(private val repo: StoreRepository) : MessageViewModel(
                 groups = inMonth.groupBy { it.returnedModel to Periods.formatDate(it.createdAt) }
                     .map { (key, items) -> WarrantyGroup(key.first, items.maxOf { it.createdAt }, t, items) }
                     .sortedByDescending { it.createdAt },
-                extrasInStock = all.count { it.isExtra && it.saleId == null },
+                extrasEstimate = if (t == WarrantyTab.EXTRAS) extrasEstimate(inMonth, products) else 0,
                 vitorPaid = if (t == WarrantyTab.VITOR) inMonth.sumOf { it.replacementCost } else 0,
                 loading = false,
             )
@@ -101,7 +107,7 @@ class WarrantiesViewModel(private val repo: StoreRepository) : MessageViewModel(
                 offset.value = 0
                 message(
                     when (t) {
-                        WarrantyTab.EXTRAS -> "$quantity× ${product.model} extra: entrou no estoque com custo zero"
+                        WarrantyTab.EXTRAS -> "$quantity× ${product.model} extra registrada (fora do estoque e do lucro da loja)"
                         WarrantyTab.VITOR -> "$quantity× ${product.model} do Vitor: entrou no estoque com custo de ${Money.format(vitorCost)} cada"
                         WarrantyTab.EXCHANGES -> "$quantity× ${product.model} trocada(s) em garantia"
                     }

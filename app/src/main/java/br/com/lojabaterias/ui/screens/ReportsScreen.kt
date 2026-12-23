@@ -171,6 +171,14 @@ private fun SalesCard(f: FullReport) {
                     FitText(Money.format(f.netProfit), style = MaterialTheme.typography.titleMedium, color = on)
                 }
             }
+            if (r.extrasProfit > 0) {
+                Text(
+                    "Sem as extras: ${Money.format(r.extrasProfit)} delas ficam separados (lucro estimado das extras).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = on.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
     }
 }
@@ -248,7 +256,8 @@ private fun SummaryCard(f: FullReport) {
             Group("Carga, garantias, extras e Vitor")
             InfoRow("Baterias na carga recebidas", "${f.charges.received} • a receber ${Money.format(f.charges.unpaidTotalNow)}")
             InfoRow("Trocas em garantia", f.warranty.exchangedTotal.toString())
-            InfoRow("Extras ganhas / vendidas", "${f.warranty.extrasTotal} / ${f.extrasSold.sold} • lucro ${Money.format(f.extrasSold.profit)}")
+            InfoRow("Extras ganhas", f.warranty.extrasTotal.toString())
+            InfoRow("Lucro estimado das extras (fora do lucro)", Money.format(f.extrasSold.estimated))
             InfoRow("Do Vitor registradas", "${f.warranty.vitorTotal} • pago ${Money.format(f.warranty.vitorPaid)}")
 
             Group("Notas e boletos")

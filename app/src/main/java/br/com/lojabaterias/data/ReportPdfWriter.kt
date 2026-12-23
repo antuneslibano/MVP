@@ -284,7 +284,7 @@ object ReportPdfWriter {
                     "Sucatas vendidas no período" to "${f.scrap.soldQuantity} • ${Money.format(f.scrap.soldAmount)}",
                     "Baterias na carga recebidas" to "${f.charges.received} • a receber ${Money.format(f.charges.unpaidTotalNow)}",
                     "Trocas em garantia" to f.warranty.exchangedTotal.toString(),
-                    "Extras ganhas / vendidas" to "${f.warranty.extrasTotal} / ${f.extrasSold.sold} • lucro ${Money.format(f.extrasSold.profit)}",
+                    "Extras ganhas • lucro estimado (fora do lucro)" to "${f.warranty.extrasTotal} • ${Money.format(f.extrasSold.estimated)}",
                     "Do Vitor registradas" to "${f.warranty.vitorTotal} • pago ${Money.format(f.warranty.vitorPaid)}",
                     "Boletos pagos no período" to "${f.invoices.paid.size} • ${Money.format(f.invoices.paidTotal)}",
                     "Bonificações recebidas" to "${f.invoices.bonusUnits} baterias • nota ${Money.format(f.invoices.bonusValue)}",

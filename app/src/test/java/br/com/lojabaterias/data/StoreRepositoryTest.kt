@@ -297,58 +297,73 @@ class StoreRepositoryTest {
     }
 
     @Test
-    fun extra_entersStockAndIsSoldWithZeroCost() = runBlocking {
+    fun extra_isOnlyRegistered_outsideStockAndSales() = runBlocking {
         val id = newProduct(stock = 2)
         repo.registerExtra(id, 1)
-        assertEquals(3, repo.getProduct(id)!!.stock)
-        assertEquals(1, repo.freeExtraCount(id))
-
-        // Venda de 2: uma sai de graça (extra), a outra com o custo normal
-        val saleId = repo.registerSale(id, 2, PaymentMethod.PIX, 25_000, 0, 1_000, ScrapInput(2, 0, 60, 0))
-        assertEquals(18_990L, repo.getSale(saleId)!!.sale.totalCost)
-        assertEquals(0, repo.freeExtraCount(id))
-        assertEquals(1, repo.freeExtraCount(id, saleId))
-        val extra = repo.observeWarranties().first().single()
-        assertEquals(saleId, extra.saleId)
-        expectBusinessError { repo.deleteWarranty(extra.id) }
-
-        // Editar a venda para 1 unidade: a extra continua nela, custo zero
-        repo.updateSale(saleId, 1, PaymentMethod.PIX, 25_000, 0, 1_000, ScrapInput(1, 0, 60, 0))
-        assertEquals(0L, repo.getSale(saleId)!!.sale.totalCost)
-
-        // Cancelar devolve a extra
-        repo.cancelSale(saleId)
-        assertEquals(1, repo.freeExtraCount(id))
-        assertEquals(3, repo.getProduct(id)!!.stock)
-
-        // Excluir a extra (ainda no estoque) tira a bateria do estoque
-        repo.deleteWarranty(extra.id)
+        // Não entra no estoque e não pode sair numa venda
         assertEquals(2, repo.getProduct(id)!!.stock)
         assertEquals(0, repo.freeExtraCount(id))
+
+        // Venda de 2: as duas com o custo normal
+        val saleId = repo.registerSale(id, 2, PaymentMethod.PIX, 25_000, 0, 1_000, ScrapInput(2, 0, 60, 0))
+        assertEquals(2 * 18_990L, repo.getSale(saleId)!!.sale.totalCost)
+        val extra = repo.observeWarranties().first().single()
+        assertEquals(null, extra.saleId)
+        assertEquals(0, repo.getProduct(id)!!.stock)
+
+        // Lucro estimado: o preço à vista, fora do lucro da loja
+        val f = FullReport.build(
+            salesInPeriod = listOf(repo.getSale(saleId)!!), stockMovements = emptyList(), scrapMovements = emptyList(),
+            products = repo.observeProducts().first(), scrapStock = emptyList(), scrapPrices = emptyMap(),
+            allWarranties = repo.observeWarranties().first(),
+        )
+        assertEquals(50_000L - 2 * 18_990L, f.sales.profit)
+        assertEquals(25_000L, f.extrasSold.estimated)
+
+        // Excluir a extra não mexe no estoque
+        repo.deleteWarranty(extra.id)
+        assertEquals(0, repo.getProduct(id)!!.stock)
+        assertEquals(0, repo.observeWarranties().first().size)
     }
 
     @Test
-    fun lostExtras_areRebuiltFromStock_withoutCountingTwice() = runBlocking {
+    fun oldExtras_leaveStock_andOldSaleProfitIsSeparated() = runBlocking {
         val id = newProduct(stock = 2)
-        repo.registerExtra(id, 2)
+        // Extra antiga: entrou no estoque com custo zero
+        val move = StockMovement(productId = id, dateTime = 500, type = MovementType.EXTRA_IN, quantity = 1, stockAfter = 3, unitCost = 0)
+        db.movementDao().insert(move)
+        val moveId = move.id
+        db.productDao().updateStock(id, 3)
+        val legacy = WarrantyClaim(
+            id = moveId, createdAt = 500, returnedProductId = id, returnedModel = "BEP60D",
+            defective = false, status = WarrantyStatus.EXTRA, inMovementId = moveId,
+        )
+        db.warrantyDao().insert(legacy)
+        assertTrue(repo.observeWarranties().first().single().isExtraInStock)
+
+        // Ao abrir o app, ela sai do estoque (continua registrada)
+        repo.repairExtras()
+        assertEquals(2, repo.getProduct(id)!!.stock)
+        val detached = repo.observeWarranties().first().single()
+        assertEquals(null, detached.inMovementId)
+        assertTrue(!detached.isExtraInStock)
+        repo.repairExtras()
+        assertEquals(2, repo.getProduct(id)!!.stock)
+
+        // Venda antiga que usou essa extra: o lucro dela sai do lucro da loja e vai para as extras
         val saleId = repo.registerSale(id, 1, PaymentMethod.PIX, 25_000, 0, 1_000, ScrapInput(1, 0, 60, 0))
-        assertEquals(0L, repo.getSale(saleId)!!.sale.totalCost)
-
-        // Os registros das extras somem (a entrada no estoque e a venda continuam)
-        db.warrantyDao().deleteAll()
-        assertEquals(0, repo.freeExtraCount(id))
-
-        repo.repairExtras()
-        val extras = repo.observeWarranties().first()
-        assertEquals(2, extras.size)
-        assertTrue(extras.all { it.isExtra && it.returnedModel == "BEP60D" })
-        assertEquals(1, extras.count { it.saleId == saleId })
-        assertEquals(1, repo.freeExtraCount(id))
-        assertEquals(3, repo.getProduct(id)!!.stock)
-
-        // Rodar de novo não duplica
-        repo.repairExtras()
-        assertEquals(2, repo.observeWarranties().first().size)
+        db.warrantyDao().update(detached.copy(saleId = saleId))
+        val sale = repo.getSale(saleId)!!
+        val f = FullReport.build(
+            salesInPeriod = listOf(sale), stockMovements = emptyList(), scrapMovements = emptyList(),
+            products = repo.observeProducts().first(), scrapStock = emptyList(), scrapPrices = emptyMap(),
+            allWarranties = repo.observeWarranties().first(),
+        )
+        assertEquals(25_000L, f.sales.extrasProfit)
+        assertEquals(25_000L - 18_990L - 25_000L, f.sales.profit)
+        assertEquals(1, f.extrasSold.sold)
+        assertEquals(25_000L, f.extrasSold.estimated)
+        assertEquals(25_000L, repo.observeExtrasInSales().first()[saleId]!!.second)
     }
 
     @Test
