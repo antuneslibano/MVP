@@ -100,7 +100,7 @@ fun WarrantiesScreen() {
                     value = state.total.toString(),
                 ) {
                     if (tab == WarrantyTab.EXTRAS) {
-                        Row(Modifier.padding(top = 8.dp)) { HeroStat("No estoque (todas)", state.extrasInStock.toString()) }
+                        Row(Modifier.padding(top = 8.dp)) { HeroStat("Lucro estimado (fora do lucro da loja)", Money.format(state.extrasEstimate)) }
                     }
                 }
             }
@@ -141,7 +141,7 @@ fun WarrantiesScreen() {
                 WarrantyTab.EXCHANGES -> "Excluir troca?"
             },
             text = "${g.count}× ${g.model} de ${Periods.formatDate(g.createdAt)}." +
-                if (g.tab == WarrantyTab.EXTRAS) " Sai do estoque." else "",
+                "",
             confirmLabel = "Excluir",
             destructive = true,
             onConfirm = { vm.delete(g); toDelete = null },
@@ -154,11 +154,7 @@ fun WarrantiesScreen() {
 private fun WarrantyRow(g: WarrantyGroup, onDelete: () -> Unit) {
     val detail = when (g.tab) {
         WarrantyTab.EXTRAS -> {
-            val inStock = g.count - g.soldCount
-            listOfNotNull(
-                g.soldCount.takeIf { it > 0 }?.let { "$it vendida(s)" },
-                inStock.takeIf { it > 0 }?.let { "$it no estoque" },
-            ).joinToString(" · ")
+            g.soldCount.takeIf { it > 0 }?.let { "$it saiu(saíram) numa venda antiga" }.orEmpty()
         }
         WarrantyTab.EXCHANGES -> null
     }

@@ -394,6 +394,7 @@ private fun StatementCard(c: FinanceSummary) {
         InfoRow("Custo das baterias", minus(c.batteryCost))
         if (c.cascoCost > 0) InfoRow("Casco cobrado", minus(c.cascoCost))
         InfoRow("Taxas das maquininhas", minus(c.fees))
+        if (c.extrasProfit > 0) InfoRow("Extras vendidas (ficam separadas)", minus(c.extrasProfit))
         Divider()
         InfoRow("Lucro das vendas", Money.format(c.grossProfit), bold = true, valueColor = moneyResultColor(c.grossProfit))
         InfoRow("Despesas", minus(c.expenses))
@@ -421,25 +422,25 @@ private fun ExtrasCards(f: FinanceReport) {
     val all = f.extrasAllTime
     val p = f.extrasPeriod
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HeroCard(label = "Lucro das extras (desde o começo)", value = Money.format(all.profit)) {
+        HeroCard(label = "Lucro estimado das extras (desde o começo)", value = Money.format(all.estimated)) {
             Row(Modifier.padding(top = 12.dp)) {
-                HeroStat("Vendidas", all.sold.toString(), Modifier.weight(1f))
-                HeroStat("No estoque", f.extrasInStock.toString(), Modifier.weight(1f))
-                HeroStat("Valem (PIX)", Money.format(f.extrasInStockValue), Modifier.weight(1.3f))
+                HeroStat("Ganhas", all.received.toString(), Modifier.weight(1f))
+                HeroStat("Valem (à vista)", Money.format(all.keptValue), Modifier.weight(1.3f))
             }
         }
+        Hint("Fica separado: as extras não entram no estoque nem no lucro da loja. Cada uma vale o preço à vista do modelo (custo zero).")
         if (f.period != FinancePeriod.ALL) {
             SectionHeader(f.label.replaceFirstChar { it.uppercase() })
             ChartCard {
-                InfoRow("Ganhadas", p.received.toString())
-                InfoRow("Vendidas", p.sold.toString())
-                InfoRow("Valor de venda", Money.format(p.saleValue))
-                InfoRow("Lucro", Money.format(p.profit), bold = true, valueColor = moneyResultColor(p.profit))
+                InfoRow("Ganhas", p.received.toString())
+                InfoRow("Lucro estimado", Money.format(p.estimated), bold = true, valueColor = moneyResultColor(p.estimated))
             }
         }
-        if (all.byModel.isNotEmpty()) {
-            SectionHeader("Por modelo")
+        if (all.sold > 0) {
+            SectionHeader("Saíram em vendas antigas")
             ChartCard {
+                InfoRow("Extras", all.sold.toString())
+                InfoRow("Lucro (tirado do lucro da loja)", Money.format(all.profit), bold = true)
                 HBarList(
                     rows = all.byModel.map {
                         HBarRow(it.model, it.profit, Money.format(it.profit), "${it.sold} vendida${if (it.sold == 1) "" else "s"}")
@@ -459,7 +460,7 @@ private fun GlossaryContent() {
             "Custo" to "Quanto a loja pagou pelas baterias vendidas.",
             "Casco cobrado" to "Entra no faturamento e também como custo: serve para repor o casco.",
             "Taxas" to "O que a maquininha desconta no débito e no crédito.",
-            "Lucro das vendas" to "Entrou − custo − casco − taxas.",
+            "Lucro das vendas" to "Entrou − custo − casco − taxas. As extras não entram: o lucro estimado delas fica na aba Extras.",
             "Lucro líquido" to "Lucro das vendas − despesas.",
             "Caixa" to "O dinheiro de verdade (gaveta + banco). O custo das baterias só sai quando o boleto é pago.",
             "Retirada" to "Dinheiro que um sócio tira. Não muda o lucro, mas sai do caixa.",

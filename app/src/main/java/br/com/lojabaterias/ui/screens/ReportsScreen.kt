@@ -131,6 +131,13 @@ private fun SalesCard(f: FullReport) {
             HeroStat("Lucro das vendas", Money.format(r.profit), Modifier.weight(1f))
             HeroStat("Lucro líquido", Money.format(f.netProfit), Modifier.weight(1f))
         }
+        if (r.extrasProfit > 0) {
+            Hint(
+                "Sem as extras: ${Money.format(r.extrasProfit)} delas ficam separados (lucro estimado das extras).",
+                Modifier.padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+        }
     }
 }
 
@@ -172,8 +179,8 @@ private fun SummaryCard(f: FullReport) {
 
         Group("Extras e garantias")
         InfoRow("Trocas", f.warranty.exchangedTotal.toString())
-        InfoRow("Extras ganhas / vendidas", "${f.warranty.extrasTotal} / ${f.extrasSold.sold}")
-        InfoRow("Lucro das extras", Money.format(f.extrasSold.profit))
+        InfoRow("Extras ganhas", f.warranty.extrasTotal.toString())
+        InfoRow("Lucro estimado das extras (fora do lucro)", Money.format(f.extrasSold.estimated))
 
         Group("Notas e boletos")
         InfoRow("Boletos pagos", "${f.invoices.paid.size} · ${Money.format(f.invoices.paidTotal)}")

@@ -63,7 +63,7 @@ class ProductDetailViewModel(private val repo: StoreRepository, private val prod
         if (p == null) {
             emptyList()
         } else {
-            val extras = claims.count { it.isExtra && it.saleId == null && it.returnedProductId == p.id }
+            val extras = claims.count { it.isExtraInStock && it.returnedProductId == p.id }
             StoreRepository.costLayersFrom(p, moves.map { it.movement }, extras)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

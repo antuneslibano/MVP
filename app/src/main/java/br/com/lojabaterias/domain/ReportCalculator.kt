@@ -12,6 +12,8 @@ data class ReportSale(
     val cardFee: Long = 0,
     /** Pagamento dividido: quanto entrou em cada forma (vazio = tudo em [paymentMethod]). */
     val payments: List<Pair<PaymentMethod, Long>> = emptyList(),
+    /** Lucro das extras (custo zero) que saíram nesta venda antiga: fica fora do lucro da loja. */
+    val extrasProfit: Long = 0,
 ) {
     val parts: List<Pair<PaymentMethod, Long>> get() = payments.ifEmpty { listOf(paymentMethod to finalAmount) }
 }
@@ -43,6 +45,8 @@ data class Report(
     val profit: Long,
     /** Taxas das maquininhas (já descontadas do lucro). */
     val fees: Long = 0,
+    /** Lucro das extras vendidas em vendas antigas: separado, já fora de [profit]. */
+    val extrasProfit: Long = 0,
     val salesCount: Int,
     val unitsSold: Int,
     val averageTicket: Long,
@@ -65,7 +69,7 @@ object ReportCalculator {
      * Faturamento = soma das vendas válidas (valor final)
      * Custo = soma do custo histórico dos itens vendidos
      * Taxas = soma das taxas das maquininhas (crédito/débito)
-     * Lucro bruto = faturamento − custo − taxas
+     * Lucro bruto = faturamento − custo − taxas − lucro das extras (que fica separado)
      * Ticket médio = faturamento / quantidade de vendas
      */
     fun build(sales: List<ReportSale>, topLimit: Int = 5): Report {
@@ -74,6 +78,7 @@ object ReportCalculator {
         val revenue = sales.sumOf { it.finalAmount }
         val cost = sales.sumOf { it.totalCost }
         val fees = sales.sumOf { it.cardFee }
+        val extras = sales.sumOf { it.extrasProfit }
         val count = sales.size
         val units = sales.sumOf { s -> s.items.sumOf { it.quantity } }
 
@@ -87,6 +92,8 @@ object ReportCalculator {
                 m.cost += item.totalCost
                 // taxa proporcional ao valor do item
                 m.cost += if (sale.finalAmount > 0) sale.cardFee * allocated[index] / sale.finalAmount else 0
+                // lucro das extras (fica separado), na proporção do item
+                m.cost += if (sale.finalAmount > 0) sale.extrasProfit * allocated[index] / sale.finalAmount else 0
             }
         }
         val models = perModel.values.map { ModelStats(it.model, it.quantity, it.revenue, it.revenue - it.cost) }
@@ -106,8 +113,9 @@ object ReportCalculator {
         return Report(
             revenue = revenue,
             cost = cost,
-            profit = revenue - cost - fees,
+            profit = revenue - cost - fees - extras,
             fees = fees,
+            extrasProfit = extras,
             salesCount = count,
             unitsSold = units,
             averageTicket = revenue / count,

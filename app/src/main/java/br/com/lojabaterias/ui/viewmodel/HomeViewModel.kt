@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 data class HomeState(
@@ -41,13 +42,26 @@ fun currentDateFlow(): Flow<LocalDate> = flow {
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(repo: StoreRepository) : ViewModel() {
 
+    init {
+        // Extras não ficam no estoque: tira as antigas que ainda estavam nele
+        viewModelScope.launch { runCatching { repo.repairExtras() } }
+    }
+
     val state: StateFlow<HomeState> = currentDateFlow().flatMapLatest { date ->
         combine(
             repo.observeSummary(Periods.range(PeriodType.DAY, date)),
             repo.observeSummary(Periods.range(PeriodType.WEEK, date)),
             repo.observeSummary(Periods.range(PeriodType.MONTH, date)),
             repo.observeRecentSales(10),
-        ) { d, w, m, recent -> HomeState(d, w, m, recent, date) }
+            repo.observeExtrasInSales(),
+        ) { d, w, m, recent, extras ->
+            // Extras que saíram em vendas antigas: o lucro delas fica separado do lucro da loja
+            fun withoutExtras(s: PeriodSummary, type: PeriodType): PeriodSummary {
+                val r = Periods.range(type, date)
+                return s.copy(profit = s.profit - extras.values.filter { it.first in r }.sumOf { it.second })
+            }
+            HomeState(withoutExtras(d, PeriodType.DAY), withoutExtras(w, PeriodType.WEEK), withoutExtras(m, PeriodType.MONTH), recent, date)
+        }
     }.combine(repo.observeInvoiceBills()) { home, bills -> home.copy(debt = SupplierDebt.from(bills, home.date)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 }

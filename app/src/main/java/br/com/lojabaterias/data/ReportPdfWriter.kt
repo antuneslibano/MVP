@@ -283,7 +283,7 @@ object ReportPdfWriter {
                     "Sucatas em estoque (agora)" to f.scrapStockQuantity.toString(),
                     "Sucatas vendidas no período" to "${f.scrap.soldQuantity} • ${Money.format(f.scrap.soldAmount)}",
                     "Trocas em garantia" to f.warranty.exchangedTotal.toString(),
-                    "Extras ganhas / vendidas" to "${f.warranty.extrasTotal} / ${f.extrasSold.sold} • lucro ${Money.format(f.extrasSold.profit)}",
+                    "Extras ganhas • lucro estimado (fora do lucro)" to "${f.warranty.extrasTotal} • ${Money.format(f.extrasSold.estimated)}",
                     "Boletos pagos no período" to "${f.invoices.paid.size} • ${Money.format(f.invoices.paidTotal)}",
                     "Bonificações recebidas" to "${f.invoices.bonusUnits} baterias • nota ${Money.format(f.invoices.bonusValue)}",
                     "Devemos aos fornecedores (hoje)" to Money.format(f.invoices.debt.open),
