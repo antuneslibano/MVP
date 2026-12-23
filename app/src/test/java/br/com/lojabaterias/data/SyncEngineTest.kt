@@ -202,12 +202,12 @@ class SyncEngineTest {
         assertEquals(5, a.product("BEP60D").stock)
         assertEquals("Carlos", a.repo.getCharge(chargeId)!!.customerName)
         assertEquals(true, a.repo.getCharge(chargeId)!!.hasLoan)
-        // A registra uma troca em garantia e uma extra (nenhuma mexe no estoque); B vê as duas
+        // A registra uma troca em garantia (não mexe no estoque) e uma extra (entra no estoque); B vê as duas
         a.repo.registerExchange(id, 1)
         a.repo.registerExtra(id, 1)
         a.sync()
         b.sync()
-        assertEquals(5, b.product("BEP60D").stock)
+        assertEquals(6, b.product("BEP60D").stock)
         val received = b.repo.observeWarranties().first()
         assertEquals(2, received.size)
         assertEquals(1, received.count { it.isExtra })
@@ -220,7 +220,7 @@ class SyncEngineTest {
         b.repo.deliverCharge(chargeId, null)
         b.sync()
         a.sync()
-        assertEquals(5, a.product("BEP60D").stock)
+        assertEquals(6, a.product("BEP60D").stock)
         assertEquals(ChargeStatus.DELIVERED, a.repo.getCharge(chargeId)!!.status)
     }
 

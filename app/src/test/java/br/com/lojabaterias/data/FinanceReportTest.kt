@@ -107,8 +107,6 @@ class FinanceReportTest {
         assertEquals(90_000L, r.extrasAllTime.saleValue)
         assertEquals(90_000L - 909, r.extrasAllTime.profit)
         assertEquals(1, r.extrasInStock)
-        // O lucro das extras fica fora do lucro da loja
-        assertEquals(50_000L - 909, r.current.extrasProfit)
     }
 
     @Test

@@ -62,7 +62,7 @@ class SalesViewModel(repo: StoreRepository) : ViewModel() {
         }
     }.flatMapLatest { repo.observeSales(it) }
 
-    val state: StateFlow<SalesState> = combine(filter, rangeSales, repo.observeExtrasInSales()) { f, list, extras ->
+    val state: StateFlow<SalesState> = combine(filter, rangeSales) { f, list ->
         val query = f.model.trim()
         val filtered = list.filter { s ->
             (f.payment == null || s.sale.payment == f.payment) &&
@@ -79,8 +79,7 @@ class SalesViewModel(repo: StoreRepository) : ViewModel() {
                 .map { (model, items) -> model to items.sumOf { it.quantity } }
                 .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }),
             revenue = valid.sumOf { it.sale.finalAmount },
-            // Sem o lucro das extras de vendas antigas (fica separado)
-            profit = valid.sumOf { it.sale.grossProfit - (extras[it.sale.id]?.second ?: 0) },
+            profit = valid.sumOf { it.sale.grossProfit },
             loading = false,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SalesState())

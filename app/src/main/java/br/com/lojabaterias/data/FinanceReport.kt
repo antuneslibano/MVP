@@ -33,14 +33,7 @@ data class ExtrasSummary(
     /** Custo zero: o lucro é o valor de venda menos a taxa da maquininha. */
     val profit: Long = 0,
     val byModel: List<ExtraModelStats> = emptyList(),
-    /** Ganhas que não passaram por venda no app (não entram no estoque). */
-    val kept: Int = 0,
-    /** Quanto elas valem pelo preço à vista (lucro estimado: custo zero). */
-    val keptValue: Long = 0,
-) {
-    /** Lucro estimado das extras = lucro das que saíram em vendas antigas + valor à vista das outras. */
-    val estimated: Long get() = profit + keptValue
-}
+)
 
 /** Tudo o que entrou e saiu num período. */
 data class FinanceSummary(
@@ -66,11 +59,9 @@ data class FinanceSummary(
     val byPayment: List<PaymentStats> = emptyList(),
     val expensesByCategory: List<Pair<String, Long>> = emptyList(),
     val topModels: List<ModelStats> = emptyList(),
-    /** Lucro das extras que saíram em vendas antigas: fica separado, fora do lucro da loja. */
-    val extrasProfit: Long = 0,
 ) {
-    /** Lucro das vendas = faturamento − custo − casco − taxas − lucro das extras (separado). */
-    val grossProfit: Long get() = revenue - batteryCost - cascoCost - fees - extrasProfit
+    /** Lucro das vendas = faturamento − custo − casco − taxas. */
+    val grossProfit: Long get() = revenue - batteryCost - cascoCost - fees
     /** Lucro líquido = lucro das vendas − despesas. */
     val netProfit: Long get() = grossProfit - expenses
     /** Tudo o que saiu do faturamento (custo, casco, taxas e despesas). */
@@ -102,7 +93,7 @@ data class FinanceReport(
     val buckets: List<FinanceBucket> = emptyList(),
     val extrasPeriod: ExtrasSummary = ExtrasSummary(),
     val extrasAllTime: ExtrasSummary = ExtrasSummary(),
-    /** Extras ganhas que não passaram por venda (não ficam no estoque) e quanto valem à vista. */
+    /** Situação atual (independe do período). */
     val extrasInStock: Int = 0,
     val extrasInStockValue: Long = 0,
     val stockAtCost: Long = 0,
@@ -166,9 +157,7 @@ data class FinanceReport(
                 FinancePeriod.ALL -> DateRange(Long.MIN_VALUE, Long.MAX_VALUE)
             }
             val withdrawals = expenses.filter { it.kind == ExpenseKind.WITHDRAWAL }
-            val extras = warranties.filter { it.isExtra }
-            val extrasBySale = extrasProfitBySale(extras, sales)
-            fun summary(range: DateRange) = summarize(range, sales, payments, scrapMovements, charges, invoiceBills, withdrawals, extrasBySale)
+            fun summary(range: DateRange) = summarize(range, sales, payments, scrapMovements, charges, invoiceBills, withdrawals)
 
             val range = rangeOf(period, offset)
             val start = startOf(period, today, offset)
@@ -183,7 +172,7 @@ data class FinanceReport(
                         label = d.dayOfMonth.toString(),
                         fullLabel = "Dia ${Periods.DATE.format(d)}",
                         revenue = s.sumOf { it.sale.finalAmount },
-                        profit = s.sumOf { it.sale.finalAmount - it.sale.totalCost - it.sale.cardFee - (extrasBySale[it.sale.id] ?: 0) },
+                        profit = s.sumOf { it.sale.finalAmount - it.sale.totalCost - it.sale.cardFee },
                     )
                 }
                 FinancePeriod.YEAR, FinancePeriod.ALL -> {
@@ -201,8 +190,9 @@ data class FinanceReport(
                 }
             }
 
-            val pixById = products.associate { it.id to it.pricePix }
-            val kept = extras.filter { it.saleId == null }
+            val extras = warranties.filter { it.isExtra }
+            val productsById = products.associateBy { it.id }
+            val inStock = extras.filter { it.saleId == null }
 
             return FinanceReport(
                 period = period,
@@ -215,10 +205,10 @@ data class FinanceReport(
                     FinancePeriod.ALL -> ""
                 },
                 buckets = buckets,
-                extrasPeriod = extrasSummary(extras, sales, range, pixById),
-                extrasAllTime = extrasSummary(extras, sales, DateRange(Long.MIN_VALUE, Long.MAX_VALUE), pixById),
-                extrasInStock = kept.size,
-                extrasInStockValue = kept.sumOf { w -> w.returnedProductId?.let { pixById[it] } ?: 0L },
+                extrasPeriod = extrasSummary(extras, sales, range),
+                extrasAllTime = extrasSummary(extras, sales, DateRange(Long.MIN_VALUE, Long.MAX_VALUE)),
+                extrasInStock = inStock.size,
+                extrasInStockValue = inStock.sumOf { w -> w.returnedProductId?.let { productsById[it]?.pricePix } ?: 0L },
                 stockAtCost = stockValues?.values?.sum() ?: products.sumOf { (it.cost * it.stock).coerceAtLeast(0) },
                 stockAtPix = products.sumOf { (it.pricePix * it.stock).coerceAtLeast(0) },
                 scrapStockValue = scrapStock.sumOf { (scrapPrices[it.amperage] ?: 0L) * it.quantity.coerceAtLeast(0) },
@@ -263,11 +253,9 @@ data class FinanceReport(
             charges: List<ChargeService>,
             invoiceBills: List<InvoiceBill> = emptyList(),
             withdrawals: List<Expense> = emptyList(),
-            /** Lucro das extras de cada venda antiga (fica fora do lucro da loja). */
-            extrasBySale: Map<Long, Long> = emptyMap(),
         ): FinanceSummary {
             val sales = activeSales.filter { it.sale.dateTime in range }
-            val report = ReportCalculator.build(sales.map { StoreRepository.toReportSale(it, extrasBySale[it.sale.id] ?: 0) })
+            val report = ReportCalculator.build(sales.map { StoreRepository.toReportSale(it) })
             val casco = sales.sumOf { it.sale.scrapCharge }
             val exp = expensePayments.filter { it.date in range }
             val scrap = ScrapPeriodSummary.from(emptyList(), scrapMovements.filter { it.dateTime in range })
@@ -292,22 +280,19 @@ data class FinanceReport(
                     .map { (c, l) -> c to l.sumOf { it.amount } }
                     .sortedByDescending { it.second },
                 topModels = report.topByProfit,
-                extrasProfit = report.extrasProfit,
             )
         }
 
-        /** Parte de uma venda antiga que coube às extras (custo zero) que saíram nela. */
-        private data class ExtraShare(val saleId: Long, val dateTime: Long, val model: String, val count: Int, val value: Long, val profit: Long)
-
         /**
-         * Extras que saíram em vendas antigas (antes, elas entravam no estoque): o valor é a parte da venda
-         * (sem o casco) que cabe a cada extra; o lucro é esse valor menos a parte da taxa da maquininha.
+         * Extras vendidas nas vendas do período: o valor de venda é a parte da venda (sem o casco)
+         * que cabe a cada bateria extra; o lucro é esse valor menos a parte da taxa da maquininha.
          */
-        private fun extraShares(extras: List<WarrantyClaim>, activeSales: List<SaleWithItems>): List<ExtraShare> {
+        internal fun extrasSummary(extras: List<WarrantyClaim>, activeSales: List<SaleWithItems>, range: DateRange): ExtrasSummary {
             val salesById = activeSales.associateBy { it.sale.id }
-            val out = mutableListOf<ExtraShare>()
-            for ((saleId, claims) in extras.filter { it.isExtra && it.saleId != null }.groupBy { it.saleId!! }) {
+            val perModel = LinkedHashMap<String, ExtraModelStats>()
+            for ((saleId, claims) in extras.filter { it.saleId != null }.groupBy { it.saleId!! }) {
                 val s = salesById[saleId] ?: continue
+                if (s.sale.dateTime !in range) continue
                 for ((productId, list) in claims.groupBy { it.returnedProductId }) {
                     val item = s.items.firstOrNull { it.productId == productId } ?: s.items.firstOrNull() ?: continue
                     if (item.quantity <= 0) continue
@@ -317,41 +302,21 @@ data class FinanceReport(
                     val n = list.size.coerceAtMost(item.quantity)
                     val value = itemRevenue * n / item.quantity
                     val fee = if (s.sale.finalAmount > 0) s.sale.cardFee * value / s.sale.finalAmount else 0
-                    out += ExtraShare(saleId, s.sale.dateTime, item.modelSnapshot, n, value, value - fee)
+                    val old = perModel[item.modelSnapshot] ?: ExtraModelStats(item.modelSnapshot, 0, 0, 0)
+                    perModel[item.modelSnapshot] = old.copy(
+                        sold = old.sold + n,
+                        saleValue = old.saleValue + value,
+                        profit = old.profit + value - fee,
+                    )
                 }
             }
-            return out
-        }
-
-        /** Lucro das extras em cada venda antiga (saleId → lucro): fica fora do lucro da loja. */
-        fun extrasProfitBySale(extras: List<WarrantyClaim>, activeSales: List<SaleWithItems>): Map<Long, Long> =
-            extraShares(extras, activeSales).groupBy { it.saleId }.mapValues { (_, l) -> l.sumOf { it.profit } }
-
-        /**
-         * Extras do período, separadas do lucro da loja: as que saíram em vendas antigas (lucro real)
-         * e as ganhas no período que não passaram por venda (lucro estimado pelo preço à vista, [pixById]).
-         */
-        internal fun extrasSummary(
-            extras: List<WarrantyClaim>,
-            activeSales: List<SaleWithItems>,
-            range: DateRange,
-            pixById: Map<Long, Long> = emptyMap(),
-        ): ExtrasSummary {
-            val perModel = LinkedHashMap<String, ExtraModelStats>()
-            for (sh in extraShares(extras, activeSales).filter { it.dateTime in range }) {
-                val old = perModel[sh.model] ?: ExtraModelStats(sh.model, 0, 0, 0)
-                perModel[sh.model] = old.copy(sold = old.sold + sh.count, saleValue = old.saleValue + sh.value, profit = old.profit + sh.profit)
-            }
             val models = perModel.values.sortedByDescending { it.profit }
-            val kept = extras.filter { it.isExtra && it.saleId == null && it.createdAt in range }
             return ExtrasSummary(
-                received = extras.count { it.isExtra && it.createdAt in range },
+                received = extras.count { it.createdAt in range },
                 sold = models.sumOf { it.sold },
                 saleValue = models.sumOf { it.saleValue },
                 profit = models.sumOf { it.profit },
                 byModel = models,
-                kept = kept.size,
-                keptValue = kept.sumOf { w -> w.returnedProductId?.let { pixById[it] } ?: 0L },
             )
         }
     }

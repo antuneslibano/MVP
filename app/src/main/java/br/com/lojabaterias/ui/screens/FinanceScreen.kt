@@ -312,7 +312,7 @@ fun FinanceScreen() {
 private enum class FinanceSection(val label: String, val hint: String) {
     PROFIT("Lucro", "Quanto a loja ganhou com o que vendeu (o custo das baterias sai no dia da venda)."),
     CASH("Caixa", "O dinheiro de verdade: o que entrou, o que saiu, as retiradas e quanto dá para retirar."),
-    EXTRAS("Extras", "Lucro estimado das baterias extras (ganhadas), separado do lucro da loja."),
+    EXTRAS("Extras", "Quanto as baterias extras (ganhadas) já renderam."),
 }
 
 private fun evolutionTitle(p: FinancePeriod) = when (p) {
@@ -473,7 +473,6 @@ private fun StatementCard(c: FinanceSummary) {
         InfoRow("(−) Custo das baterias", minus(c.batteryCost))
         if (c.cascoCost > 0) InfoRow("(−) Casco cobrado (para repor o casco)", minus(c.cascoCost))
         InfoRow("(−) Taxas das maquininhas", minus(c.fees))
-        if (c.extrasProfit > 0) InfoRow("(−) Extras vendidas (ficam separadas)", minus(c.extrasProfit))
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         InfoRow("= Lucro das vendas", Money.format(c.grossProfit), valueColor = moneyResultColor(c.grossProfit))
         InfoRow("(−) Despesas pagas", minus(c.expenses))
@@ -519,11 +518,11 @@ private fun ExtrasCard(f: FinanceReport) {
     AppCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
         Column(Modifier.padding(20.dp)) {
             val on = MaterialTheme.colorScheme.onSecondaryContainer
-            Text("Lucro estimado das extras (desde o começo)", style = MaterialTheme.typography.bodyMedium, color = on)
-            FitText(Money.format(all.estimated), style = MaterialTheme.typography.headlineMedium, color = on, fontWeight = FontWeight.Bold)
+            Text("Desde o começo, as extras deram de lucro", style = MaterialTheme.typography.bodyMedium, color = on)
+            FitText(Money.format(all.profit), style = MaterialTheme.typography.headlineMedium, color = on, fontWeight = FontWeight.Bold)
             Text(
-                "${all.received} extra${if (all.received == 1) "" else "s"} ganha${if (all.received == 1) "" else "s"}. " +
-                    "Esse valor fica separado: não entra no lucro da loja nem no estoque.",
+                "${all.sold} extra${if (all.sold == 1) "" else "s"} vendida${if (all.sold == 1) "" else "s"}, " +
+                    "somando ${Money.format(all.saleValue)} em vendas.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = on,
             )
@@ -532,20 +531,23 @@ private fun ExtrasCard(f: FinanceReport) {
     ChartCard {
         if (showPeriod) {
             Text("Neste período (${f.label.lowercase()})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            InfoRow("Extras ganhas", p.received.toString())
-            InfoRow("Lucro estimado", Money.format(p.estimated), bold = true, valueColor = moneyResultColor(p.estimated))
+            InfoRow("Extras ganhadas", p.received.toString())
+            InfoRow("Extras vendidas", p.sold.toString())
+            InfoRow("Valor de venda", Money.format(p.saleValue))
+            InfoRow("Lucro", Money.format(p.profit), valueColor = moneyResultColor(p.profit))
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
         }
         Text("Desde o começo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        InfoRow("Extras ganhas", all.received.toString())
-        InfoRow("Valem pelo preço à vista (${all.kept})", Money.format(all.keptValue))
-        if (all.sold > 0) {
-            InfoRow("Saíram em vendas antigas (${all.sold})", Money.format(all.profit))
-        }
-        InfoRow("Lucro estimado", Money.format(all.estimated), bold = true, valueColor = moneyResultColor(all.estimated))
+        InfoRow("Extras ganhadas", all.received.toString())
+        InfoRow("Extras vendidas", all.sold.toString())
+        InfoRow("Valor de venda", Money.format(all.saleValue))
+        InfoRow("Lucro", Money.format(all.profit), bold = true, valueColor = moneyResultColor(all.profit))
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        InfoRow("Ainda no estoque", f.extrasInStock.toString())
+        InfoRow("Valem (se vender no PIX)", Money.format(f.extrasInStockValue))
         if (all.byModel.isNotEmpty()) {
             Text(
-                "Extras que saíram em vendas antigas, por modelo",
+                "Lucro das extras por modelo (desde o começo)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
@@ -558,9 +560,7 @@ private fun ExtrasCard(f: FinanceReport) {
             )
         }
         Text(
-            "Extra tem custo zero, então o lucro estimado de cada uma é o preço à vista do modelo. " +
-                "As que saíram em vendas antigas (de quando as extras entravam no estoque) contam pelo valor da venda, " +
-                "e esse valor foi tirado do lucro da loja.",
+            "Extra tem custo zero, então o lucro é o valor da venda (sem o casco) menos a taxa da maquininha.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
@@ -576,7 +576,7 @@ private fun GlossaryContent() {
             "Custo das baterias" to "Quanto a loja pagou pelas baterias que vendeu.",
             "Casco cobrado" to "Entra no faturamento, mas também como custo, porque serve para repor o casco. Não vira lucro.",
             "Taxas das maquininhas" to "O que a maquininha desconta nas vendas no débito e no crédito.",
-            "Lucro das vendas" to "Entrou − custo − casco − taxas. As extras (ganhadas) não entram: o lucro delas aparece separado, na aba Extras.",
+            "Lucro das vendas" to "Entrou − custo − casco − taxas.",
             "Despesas" to "Despesas da loja pagas no período (aluguel, água, luz...).",
             "Lucro líquido" to "O que sobrou de verdade: lucro das vendas − despesas.",
             "Resultado geral" to "Lucro líquido + carga recebida + sucatas vendidas − sucatas compradas.",

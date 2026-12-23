@@ -124,8 +124,7 @@ fun WarrantiesScreen() {
                     when (tab) {
                         WarrantyTab.EXTRAS ->
                             "Baterias que a loja ganhou (o cliente comprou uma nova e deixou a da garantia). " +
-                                "Não entram no estoque nem no lucro da loja: aparecem só aqui e no Financeiro (aba Extras), " +
-                                "com um lucro estimado pelo preço à vista."
+                                "Entram no estoque com custo zero: na venda, o lucro delas é de 100%."
                         WarrantyTab.VITOR ->
                             "Baterias Heliar (modelos com H) do Vitor. Entram no estoque com o custo pago a ele " +
                                 "(R$ 150 por padrão): na venda, o lucro é o preço menos esse valor."
@@ -183,7 +182,7 @@ fun WarrantiesScreen() {
                         }
                         if (tab == WarrantyTab.EXTRAS) {
                             Text(
-                                "Lucro estimado das extras do mês: ${Money.format(state.extrasEstimate)} (separado do lucro da loja)",
+                                "Extras ainda no estoque (todos os meses): ${state.extrasInStock}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(top = 8.dp),
@@ -237,7 +236,7 @@ fun WarrantiesScreen() {
                 WarrantyTab.EXCHANGES -> "Excluir troca?"
             },
             text = "${g.count}× ${g.model} de ${Periods.formatDate(g.createdAt)}." +
-                if (g.tab == WarrantyTab.VITOR) " As baterias saem do estoque." else "",
+                if (g.tab != WarrantyTab.EXCHANGES) " As baterias saem do estoque." else "",
             confirmLabel = "Excluir",
             destructive = true,
             onConfirm = { vm.delete(g); toDelete = null },
@@ -265,13 +264,15 @@ private fun WarrantyRow(g: WarrantyGroup, onDelete: () -> Unit) {
                     )
                 }
                 if (g.tab == WarrantyTab.EXTRAS) {
-                    if (g.soldCount > 0) {
-                        Text(
-                            "${g.soldCount} saiu(saíram) numa venda antiga",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = profitColor(),
-                        )
-                    }
+                    val inStock = g.count - g.soldCount
+                    Text(
+                        listOfNotNull(
+                            g.soldCount.takeIf { it > 0 }?.let { "$it vendida(s) (lucro 100%)" },
+                            inStock.takeIf { it > 0 }?.let { "$it no estoque" },
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (inStock == 0) profitColor() else MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
             IconButton(onClick = onDelete) {
@@ -303,7 +304,7 @@ private fun QuantityDialog(product: Product, tab: WarrantyTab, onConfirm: (Int, 
                 }
                 Text(
                     when (tab) {
-                        WarrantyTab.EXTRAS -> "Não entra no estoque. O lucro estimado aparece separado do lucro da loja."
+                        WarrantyTab.EXTRAS -> "Entra no estoque com custo zero."
                         WarrantyTab.VITOR -> "Entra no estoque com custo de ${Money.format(cost)} cada. Total: ${Money.format(cost * quantity)}."
                         WarrantyTab.EXCHANGES -> "O estoque não muda."
                     },

@@ -208,10 +208,7 @@ data class FullReport(
             )
             val active = salesInPeriod.filter { !it.sale.isCanceled }
             val canceled = salesInPeriod.filter { it.sale.isCanceled }
-            // Extras que saíram em vendas antigas: o lucro delas fica fora do lucro da loja
-            val extrasBySale = FinanceReport.extrasProfitBySale(allWarranties, active)
-            val pixById = products.associate { it.id to it.pricePix }
-            val report = ReportCalculator.build(active.map { StoreRepository.toReportSale(it, extrasBySale[it.sale.id] ?: 0) })
+            val report = ReportCalculator.build(active.map { StoreRepository.toReportSale(it) })
             val moves = stockMovements.map { it.movement }
             fun of(type: String) = moves.filter { it.type == type }
             val entries = of(MovementType.ENTRY)
@@ -251,9 +248,9 @@ data class FullReport(
                 withdrawals = withdrawals.filter { inRange(it.date) }.sortedBy { it.date },
                 cash = FinanceReport.summarize(
                     all, active, allExpenses.filter { it.kind == ExpenseKind.PAYMENT }, scrapMovements, allCharges,
-                    allInvoices.flatMap { it.bills }, withdrawals, extrasBySale,
+                    allInvoices.flatMap { it.bills }, withdrawals,
                 ),
-                extrasSold = FinanceReport.extrasSummary(allWarranties.filter { it.isExtra }, active, all, pixById),
+                extrasSold = FinanceReport.extrasSummary(allWarranties.filter { it.isExtra }, active, all),
                 daily = dailySales(active),
             )
         }

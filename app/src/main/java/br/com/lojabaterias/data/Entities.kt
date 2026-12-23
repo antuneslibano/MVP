@@ -399,8 +399,6 @@ data class WarrantyClaim(
     @ColumnInfo(name = "dirty", defaultValue = "1") val dirty: Boolean = true,
 ) {
     val isExtra: Boolean get() = status == WarrantyStatus.EXTRA
-    /** Extra antiga que ainda conta no estoque (registrada quando as extras entravam nele). */
-    val isExtraInStock: Boolean get() = isExtra && saleId == null && inMovementId != null
     val isVitor: Boolean get() = status == WarrantyStatus.VITOR
     val isExchange: Boolean get() = status == WarrantyStatus.EXCHANGE
 }
